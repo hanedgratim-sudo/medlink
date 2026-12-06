@@ -23,9 +23,9 @@ button.ghost{background:transparent;color:var(--c);border:1px solid var(--c)}
 <main>
 <div id="login" class="card" style="max-width:420px;margin:14px auto"><h3>🔐 Staff sign in</h3>
 <input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password"><button onclick="login()">Sign in</button>
-<p class="mut">Demo: doctor_zliten / Pass1234</p></div>
+<p class="mut">Authorized staff only. Every access is recorded and reviewed.</p></div>
 <div id="app" hidden>
-<div class="card top"><div><b id="who"></b><div class="mut" id="role"></div></div><button class="ghost" onclick="location.reload()">Sign out</button></div>
+<div class="card top"><div><b id="who"></b><div class="mut" id="role"></div></div><span><button class="ghost" onclick="chpw()">🔑 Change password</button><button class="ghost" onclick="location.reload()">Sign out</button></span></div>
 <div id="panel"></div></div></main><div id="toast"></div>
 <script>
 // ---------- basics ----------
@@ -51,7 +51,7 @@ async function login(){const r=await fetch('/api/auth/login',{method:'POST',head
 // ---------- home screen per role ----------
 function home(){CUR=null;let h=`<div class="card"><h3>🔎 Find a patient</h3><input id="q" placeholder="National ID or patient code"><button onclick="find()">Search</button><div id="res"></div></div>`;
  if(ME.role=='receptionist')h+=`<div class="card"><h3>➕ Register new patient</h3><div class="grid"><input id="ni" placeholder="National ID"><input id="fn" placeholder="Full name"><input id="bd" type="date"><select id="ge"><option>Male</option><option>Female</option></select><input id="ph" placeholder="Phone"></div><button onclick="reg()">Register</button></div>`;
- if(ME.role=='admin')h=`<div class="card"><h3>📜 Audit log</h3><button onclick="audit()">Load latest 200 actions</button><div id="res" class="tbl"></div></div>`;
+ if(ME.role=='admin'){adminHome();return}
  $('panel').innerHTML=h}
 async function find(){const[o,d]=await api('/patients/search?q='+encodeURIComponent(val('q')));
  $('res').innerHTML=!o?esc(d.error):(d.map(p=>`<div class="item"><b>${esc(p.full_name)}</b> <span class="badge">${p.patient_code}</span><div class="mut">ID ${esc(p.national_id)} · ${esc(p.gender||'')} · ${date(p.birth_date)}</div>`+
@@ -59,8 +59,8 @@ async function find(){const[o,d]=await api('/patients/search?q='+encodeURICompon
 async function reg(){const[o,d]=await api('/patients','POST',{national_id:val('ni'),full_name:val('fn'),birth_date:val('bd')||null,gender:val('ge'),phone:val('ph')});
  toast(o?'Registered! Patient code: '+d.patient_code:d.error);if(o){$('q').value=d.patient_code;find()}}
 async function newVisit(id){const[,docs]=await api('/doctors');const opts=docs.map(x=>`<option value="${x.id}">${esc(x.full_name)}</option>`).join('');
- $('res').insertAdjacentHTML('beforeend',`<div class="item"><select id="dc"><option value="">Any doctor</option>${opts}</select><input id="rs" placeholder="Reason for visit"><button onclick="saveVisit('${id}')">Create visit</button></div>`)}
-async function saveVisit(id){const[o,d]=await api('/visits','POST',{patient_id:id,doctor_id:val('dc')||null,reason:val('rs')});toast(o?'Visit opened ✔':d.error)}
+ $('res').insertAdjacentHTML('beforeend',`<div class="item"><select id="dc">${opts}</select><input id="rs" placeholder="Reason for visit"><button onclick="saveVisit('${id}')">Create visit</button></div>`)}
+async function saveVisit(id){const[o,d]=await api('/visits','POST',{patient_id:id,doctor_id:+val('dc'),reason:val('rs')});toast(o?'Visit opened ✔':d.error)}
 async function audit(){const[o,d]=await api('/audit');$('res').innerHTML='<table><tr><th>When</th><th>User</th><th>Action</th><th>Decision</th><th>Reason</th></tr>'+
  d.map(a=>`<tr><td>${new Date(a.at).toLocaleString()}</td><td>${esc(a.username)}</td><td>${esc(a.permission)}</td><td>${a.decision}${a.emergency?' 🚨':''}</td><td>${esc(a.reason)}</td></tr>`).join('')+'</table>'}
 // ---------- medical record (doctor / nurse) ----------
@@ -80,18 +80,16 @@ function draw(){const{patient:p,visits,diagnoses,prescriptions,lab_results,lab_r
   if(ME.role=='doctor')S.push(`<div class="item"><b>🖼️ Medical image</b><select id="f_img_modality"><option>X-ray</option><option>CT</option><option>MRI</option><option>Ultrasound</option><option>Other</option></select><input id="f_img_report" placeholder="Radiology report / description"><input id="f_img_file" type="file" accept="image/png,image/jpeg,image/webp"></div>`);
   S.push(sec('note','📝 Note',[['body','Note text']]));
   h+=`<div class="card"><h3>✍️ New entry</h3><select id="vid">${open.map(v=>`<option value="${v.id}">Visit #${v.id} – ${esc(v.reason||'')}</option>`).join('')}</select><div class="grid">${S.join('')}</div>
-  <button onclick="saveAll()" style="font-size:17px;padding:12px 28px">💾 Save all</button><div id="msg"></div></div>`}
+  <button onclick="saveAll()" style="font-size:17px;padding:12px 28px">💾 Save all</button><button class="ghost" onclick="closeVisit()">✔ Close this visit</button><div id="msg"></div></div>`}
  h+=list('🩺 Diagnoses',diagnoses,r=>`<b>${esc(r.description)}</b> ${esc(r.icd_code||'')}`)+list('💊 Prescriptions',prescriptions,r=>`<b>${esc(r.drug)}</b> – ${esc(r.dose||'')} ${esc(r.duration||'')}`)+
   list('🧪 Lab requests',lab_requests,r=>`<b>${esc(r.test_name)}</b> – ${esc(r.status)}`)+list('🧪 Lab results',lab_results,r=>`<b>${esc(r.test_name)}</b>: ${esc(r.result)} ${esc(r.unit||'')}`)+list('🖼️ Medical images',imaging,r=>`<b>${esc(r.modality||'')}</b> ${esc(r.file_name||'')} ${esc(r.report||'')}<br>`+(r.mime_type?`<button class="ghost" onclick="showImg(${r.id})">View image</button><div id="img_${r.id}"></div>`:`<a href="${esc(r.file_url)}" target="_blank">open link</a>`))+
   list('📝 Notes',notes,r=>esc(r.body))+list('❤️ Vital signs',vitals,r=>`BP ${esc(r.bp)} · pulse ${r.pulse} · ${r.temp}°C · SpO₂ ${r.spo2}%`);
  $('panel').innerHTML=h}
 const NAMES={diagnoses:'Diagnosis',prescriptions:'Prescription',lab_requests:'Lab request',medical_notes:'Note',vital_signs:'Vital signs'};
 const b64=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});
-async function showImg(id){const box=$('img_'+id);box.textContent='Loading...';
- try{const r=await fetch(`/api/imaging/${id}/file?emergency_reason=${encodeURIComponent(CUR.why)}`,{headers:{Authorization:'Bearer '+T}});
-  if(!r.ok){let m='';try{m=(await r.json()).error}catch{}box.innerHTML=`<div class="item" style="border-color:#dc2626;color:#dc2626">❌ Could not load image (code ${r.status}) ${esc(m)}</div>`;return}
-  box.innerHTML=`<img src="${URL.createObjectURL(await r.blob())}" style="max-width:100%;border-radius:10px;margin-top:8px">`}
- catch(e){box.innerHTML=`<div class="item" style="border-color:#dc2626;color:#dc2626">❌ Network error: ${esc(e.message)}</div>`}}
+async function showImg(id){const r=await fetch(`/api/imaging/${id}/file?emergency_reason=${encodeURIComponent(CUR.why)}`,{headers:{Authorization:'Bearer '+T}});
+ if(!r.ok){let m='Cannot load image';try{m=(await r.json()).error}catch{}return toast(m)}
+ $('img_'+id).innerHTML=`<img src="${URL.createObjectURL(await r.blob())}" style="max-width:100%;border-radius:10px;margin-top:8px">`}
 async function saveAll(){const vid=val('vid');const g=(s,ks)=>{const o={};ks.forEach(k=>{const el=$(`f_${s}_${k}`);o[k]=el?el.value.trim():''});return o};
  const body={visit_id:+vid,diagnosis:$('f_diagnosis_description')?g('diagnosis',['icd_code','description']):null,prescription:$('f_prescription_drug')?g('prescription',['drug','dose','duration']):null,
   lab_request:$('f_lab_request_test_name')?g('lab_request',['test_name']):null,note:g('note',['body']),vitals:$('f_vitals_bp')?g('vitals',['bp','pulse','temp','spo2']):null};
@@ -107,4 +105,26 @@ async function saveAll(){const vid=val('vid');const g=(s,ks)=>{const o={};ks.for
  const t=new Date().toLocaleTimeString();await openRec(CUR.id,CUR.why);
  FLASH=`<div class="card" style="border:2px solid #16a34a;background:#16a34a22"><b>✅ Saved successfully</b> at ${t}: ${names.join(', ')}</div>`;draw();window.scrollTo(0,0)}
 async function startVisit(){const[o,d]=await api(`/patients/${CUR.id}/start-visit`,'POST',{reason:val('vr'),emergency_reason:CUR.why});if(!o)return toast(d.error);await openRec(CUR.id,CUR.why)}
+// ---------- administrator screens: staff and licenses, emergency review ----------
+function adminHome(){$('panel').innerHTML=`<div class="card"><button onclick="adminUsers()">👥 Staff and licenses</button><button onclick="adminFlag()">🚨 Emergency access review</button><button onclick="audit()">📜 Audit log</button><button onclick="verifyChain()">🔗 Verify audit integrity</button><button onclick="health()">📊 System health</button><div id="res" class="tbl"></div></div>`;adminUsers()}
+async function adminUsers(){const[o,d]=await api('/admin/users');if(!o)return toast(d.error);
+ const cs=await (await fetch('/api/centers')).json();
+ const row=u=>{const cl=u.role=='doctor'||u.role=='nurse';return `<tr><td>${esc(u.full_name)}<div class="mut">${esc(u.username)}</div></td><td>${u.role}</td><td>${esc(u.center)}</td><td>${esc(u.license_number||'n/a')}</td><td><span class="badge" style="background:${u.license_status=='verified'?'#16a34a':u.license_status=='n/a'?'#64748b':'#dc2626'}">${u.license_status}</span></td><td>${date(u.license_expiry)}</td><td>`+
+  (cl?`<button class="ghost" onclick="lic(${u.id},'verify')">Verify</button><button class="ghost" onclick="lic(${u.id},'suspend')">Suspend</button>`:'')+`<button class="ghost" onclick="act(${u.id},${!u.active})">${u.active?'Disable':'Enable'}</button></td></tr>`};
+ $('res').innerHTML=`<h3>Create staff account</h3><div class="grid"><input id="nu_n" placeholder="Full name"><input id="nu_u" placeholder="Username"><input id="nu_p" type="password" placeholder="Password (min 8 characters)"><select id="nu_r"><option>doctor</option><option>nurse</option><option>receptionist</option><option>admin</option></select><select id="nu_c">${cs.map(c=>`<option value="${c.id}">${esc(c.city)}</option>`).join('')}</select><input id="nu_l" placeholder="Medical license no. (doctor / nurse)"><input id="nu_s" placeholder="Specialty (optional)"></div><button onclick="mkUser()">Create account (license starts as pending)</button>
+ <h3>Staff</h3><table><tr><th>Name</th><th>Role</th><th>Hospital</th><th>License no.</th><th>License</th><th>Expires</th><th>Actions</th></tr>${d.map(row).join('')}</table>`}
+async function mkUser(){const[o,d]=await api('/admin/users','POST',{full_name:val('nu_n'),username:val('nu_u'),password:val('nu_p'),role:val('nu_r'),center_id:+val('nu_c'),license_number:val('nu_l'),specialty:val('nu_s')});
+ toast(o?'✅ Account created. A doctor or nurse cannot access patient data until the license is verified.':d.error);if(o)adminUsers()}
+async function lic(id,a){let expiry;if(a=='verify'){expiry=prompt('License expiry date (YYYY-MM-DD). Verify the license with the licensing authority first.','2028-12-31');if(!expiry)return}
+ const[o,d]=await api(`/admin/users/${id}/license`,'POST',{action:a,expiry});toast(o?'✅ License '+(a=='verify'?'verified':'suspended'):d.error);if(o)adminUsers()}
+async function act(id,active){const[o,d]=await api(`/admin/users/${id}/active`,'POST',{active});toast(o?'✅ Updated':d.error);if(o)adminUsers()}
+async function adminFlag(){const[o,d]=await api('/admin/flagged');if(!o)return toast(d.error);
+ $('res').innerHTML=`<h3>🚨 Emergency (break-glass) accesses</h3><p class="mut">Each must be reviewed by a privacy officer to confirm the emergency was real.</p><table><tr><th>When</th><th>Staff</th><th>Hospital</th><th>Patient</th><th>Reason given</th><th>Review</th></tr>`+
+ d.map(r=>`<tr><td>${new Date(r.at).toLocaleString()}</td><td>${esc(r.username)}</td><td>${esc(r.hospital)}</td><td>${esc(r.patient)}</td><td>${esc(r.reason)}</td><td>`+(r.outcome?`<b>${r.outcome=='justified'?'✅ Justified':'❌ Not justified'}</b><div class="mut">${esc(r.note||'')}</div>`:`<button class="ghost" onclick="rev(${r.id},'justified')">Justified</button><button class="ghost" onclick="rev(${r.id},'not_justified')">Not justified</button>`)+'</td></tr>').join('')+'</table>'}
+async function rev(id,outcome){const note=prompt('Review note (optional)')||'';const[o,d]=await api(`/admin/flagged/${id}/review`,'POST',{outcome,note});toast(o?'✅ Review saved':d.error);if(o)adminFlag()}
+async function closeVisit(){const vid=val('vid');const[o,d]=await api(`/visits/${vid}/close`,'POST',{});toast(o?'✅ Visit closed. Access based on this visit has ended.':d.error);if(o)openRec(CUR.id,CUR.why)}
+function chpw(){$('panel').innerHTML=`<div class="card"><h3>🔑 Change password</h3><input id="pw0" type="password" placeholder="Current password"><input id="pw1" type="password" placeholder="New password (min 10 characters, letters and digits)"><button onclick="savePw()">Change password</button><button class="ghost" onclick="home()">Cancel</button></div>`}
+async function savePw(){const[o,d]=await api('/auth/change-password','POST',{old_password:val('pw0'),new_password:val('pw1')});toast(o?'✅ Password changed':d.error);if(o)home()}
+async function verifyChain(){const[o,d]=await api('/admin/audit-verify');$('res').innerHTML=o?(d.ok?`<div class="item"><b>✅ Audit log intact.</b> ${d.checked} chained entries verified.</div>`:`<div class="item" style="border-color:#dc2626"><b>❌ Tampering detected</b> at entry #${d.brokenAtId}.</div>`):esc(d.error)}
+async function health(){const[o,d]=await api('/admin/metrics');$('res').innerHTML=o?`<h3>📊 System health</h3><table>${Object.entries(d).map(([k,v])=>`<tr><td>${k}</td><td>${typeof v=='object'?JSON.stringify(v):v}</td></tr>`).join('')}</table>`:esc(d.error)}
 </script></body></html>
