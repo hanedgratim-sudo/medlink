@@ -1,0 +1,36 @@
+# Infrastructure as code (Render Blueprint): the whole hosting setup in one reviewed file.
+services:
+  - type: web
+    name: medlink
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /readyz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL        # production Neon connection string, entered once in the dashboard
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SEED_PASSWORD       # used only when the database has no users yet
+        sync: false
+  - type: web
+    name: medlink-staging        # pre-production copy: branch "staging" + a Neon branch database
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: staging
+    healthCheckPath: /readyz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SEED_PASSWORD
+        sync: false

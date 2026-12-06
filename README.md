@@ -1,6 +1,8 @@
-# MedLink – central healthcare system (4 hospitals, 1 database)
-See the step-by-step guide in the chat. The server creates tables and demo users automatically on first start.
-1. Create free Postgres (Neon or Supabase) -> copy connection string.
-3. Push to GitHub -> Render "New Web Service": build `npm install`, start `npm start`, env: DATABASE_URL, JWT_SECRET.
-4. Open /h/zliten, /h/tripoli, /h/misurata, /h/zawia. Users: doctor_zliten, nurse_tripoli, receptionist_misurata, admin_zawia ...
-Demo: reception in Zliten registers a patient + opens visit; doctor_zliten adds data; reception in Misurata opens a visit; doctor_misurata reads the Zliten history.
+# MedLink: central multi-hospital patient record system (course project)
+One central PostgreSQL database (Neon), one API (Node.js on Render), one web page served per hospital (`/h/zliten`, `/h/tripoli`, `/h/misurata`, `/h/zawia`).
+
+Security: JWT login with bcrypt, login and search rate limiting, RBAC + licensed-professional check on every request, relationship-based access with expiring visits, break-glass with reviewed justification, tamper-evident audit log, image validation, security headers.
+
+Operations: Dockerfile, `render.yaml` (infrastructure as code), CI with tests, versioned migrations, health endpoints, structured logs, staging environment, scheduled backups. See `docs/RUNBOOK.md`.
+
+All data in this project is fictional. Do not store real patient data on free hosting.
