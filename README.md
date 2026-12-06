@@ -5,4 +5,4 @@ Security: JWT login with bcrypt, login and search rate limiting, RBAC + licensed
 
 Operations: Dockerfile, `render.yaml` (infrastructure as code), CI with tests, versioned migrations, health endpoints, structured logs, staging environment, scheduled backups. See `docs/RUNBOOK.md`.
 
-All data in this project is fictional. Do not store real patient data on free hosting.
+All data in this project is fictional. Do not store real patient data on free hosting that would be risky.
