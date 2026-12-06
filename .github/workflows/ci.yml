@@ -18,3 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t medlink:ci .
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [test, docker-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Trigger Render deploy
+        env: {HOOK: '${{ secrets.RENDER_DEPLOY_HOOK }}'}
+        run: curl -fsS -X POST "$HOOK"
