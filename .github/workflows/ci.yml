@@ -1,0 +1,20 @@
+name: ci
+on:
+  push: {branches: [main, staging]}
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - run: npm install
+      - run: npm test
+      - run: node --check server.js && node --check app.js && node --check db.js
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t medlink:ci .
