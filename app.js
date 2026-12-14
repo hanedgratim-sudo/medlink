@@ -1,14 +1,14 @@
-const express=require('express'),path=require('path'),crypto=require('crypto'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken');
-const S=require('./lib/security');
+const express=require('express'),os=require('os'),path=require('path'),crypto=require('crypto'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken');
+const S=require('./lib/security'),{createStorage}=require('./lib/storage');
 module.exports=function createApp(db,cfg){
- const app=express(),stats={started:Date.now(),requests:0,errors5xx:0,denied403:0,loginFailures:0};
- app.set('trust proxy',1);app.disable('x-powered-by');
+ const app=express(),storage=createStorage(cfg),stats={started:Date.now(),requests:0,errors5xx:0,denied403:0,loginFailures:0};
+ app.locals.storage=storage;app.set('trust proxy',1);app.disable('x-powered-by');
  const loginL=S.makeLimiter({windowMs:15*60e3,max:8}),searchL=S.makeLimiter({windowMs:5*60e3,max:40}),apiL=S.makeLimiter({windowMs:60e3,max:400});
  const w=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);          // async errors reach the error handler
 
  // ---- 1. Security headers, request id, structured JSON access log (one line per request) ----
  app.use((req,res,next)=>{const t0=Date.now();req.id=crypto.randomUUID();
-  res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Request-Id':req.id,
+  res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Request-Id':req.id,'X-Served-By':os.hostname(),
    'Strict-Transport-Security':'max-age=31536000; includeSubDomains','Permissions-Policy':'camera=(), microphone=(), geolocation=()',
    'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"});
   res.on('finish',()=>{stats.requests++;if(res.statusCode>=500)stats.errors5xx++;if(res.statusCode===403)stats.denied403++;
@@ -16,7 +16,7 @@ module.exports=function createApp(db,cfg){
 
  // ---- 2. Health endpoints (used by Render, Docker and uptime monitors) ----
  app.get('/healthz',(q,r)=>r.json({ok:true}));                                          // liveness: the process is running
- const ready=async(q,r)=>{const t=Date.now();try{await db.query('SELECT 1');r.set('Access-Control-Allow-Origin','*').json({ok:true,db_ms:Date.now()-t})}catch{r.status(503).set('Access-Control-Allow-Origin','*').json({ok:false})}};
+ const ready=async(q,r)=>{const t=Date.now();try{await db.query('SELECT 1');r.set('Access-Control-Allow-Origin','*').json({ok:true,instance:os.hostname(),storage:cfg.storageMode,db_ms:Date.now()-t})}catch{r.status(503).set('Access-Control-Allow-Origin','*').json({ok:false})}};
  app.get('/readyz',ready);app.get('/api/ping',ready);                                    // readiness: the database answers
 
  app.use(express.json({limit:'5mb'}));
@@ -122,13 +122,16 @@ module.exports=function createApp(db,cfg){
   if(!await guard(req,res,'imaging.upload',pid))return;if(!await visitOk(req,res,pid,b.visit_id))return;
   const buf=Buffer.from(String(b.data_base64||''),'base64'),type=S.imageType(buf);
   if(!type)return bad(res,'The file is not a valid PNG, JPG or WEBP image');if(buf.length>3*1024*1024)return bad(res,'Image must be smaller than 3 MB');
-  const{rows:[r]}=await db.query('INSERT INTO imaging_records(visit_id,patient_id,modality,file_name,mime_type,file_data,report,performed_at_center) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
-   [b.visit_id,pid,String(b.modality||'Other').slice(0,30),String(b.file_name||'image').slice(0,120),type,buf,String(b.report||'').slice(0,2000)||null,req.user.center]);res.json({id:r.id})}));
+  let stored;try{stored=await storage.save(pid,buf,type)}catch(e){console.error(JSON.stringify({event:'storage_put_failed',id:req.id,msg:e.message}));return res.status(502).json({error:'The image store is temporarily unavailable. Nothing was saved.'})}
+  try{const{rows:[r]}=await db.query('INSERT INTO imaging_records(visit_id,patient_id,modality,file_name,mime_type,file_data,storage_key,report,performed_at_center) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+   [b.visit_id,pid,String(b.modality||'Other').slice(0,30),String(b.file_name||'image').slice(0,120),type,stored.file_data,stored.storage_key,String(b.report||'').slice(0,2000)||null,req.user.center]);res.json({id:r.id})}
+  catch(e){if(stored.storage_key)await storage.remove(stored.storage_key).catch(()=>{});throw e}}));       // no orphan object if the database write fails
  app.get('/api/imaging/:iid/file',auth,w(async(req,res)=>{if(!/^\d+$/.test(req.params.iid))return res.status(404).json({error:'Image not found'});
-  const{rows:[r]}=await db.query('SELECT patient_id,mime_type,file_data FROM imaging_records WHERE id=$1 AND file_data IS NOT NULL',[req.params.iid]);
+  const{rows:[r]}=await db.query('SELECT patient_id,mime_type,file_data,storage_key FROM imaging_records WHERE id=$1 AND (file_data IS NOT NULL OR storage_key IS NOT NULL)',[req.params.iid]);
   if(!r)return res.status(404).json({error:'Image not found'});
   if(!await guard(req,res,'record.read',r.patient_id,{emergency:req.query.emergency_reason}))return;
-  res.set({'Content-Type':r.mime_type,'Cache-Control':'private, no-store'}).send(r.file_data)}));
+  let buf;try{buf=await storage.load(r)}catch(e){console.error(JSON.stringify({event:'storage_get_failed',id:req.id,msg:e.message}));return res.status(502).json({error:'The image store is temporarily unavailable. Try again shortly.'})}
+  res.set({'Content-Type':r.mime_type,'Cache-Control':'private, no-store'}).send(buf)}));
 
  // ---- 9. Administration: staff, licenses, emergency review, audit, health ----
  app.get('/api/admin/users',auth,w(async(req,res)=>{if(!await guard(req,res,'user.manage'))return;

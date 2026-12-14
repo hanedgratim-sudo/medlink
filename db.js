@@ -16,7 +16,12 @@ const CENTERS=[['zliten','Zliten Hospital','Zliten','#0b7285'],['tripoli','Tripo
 const PERMS={doctor:['patient.search','imaging.upload','record.read','diagnosis.write','prescription.write','lab.request','note.write','visit.close'],
  nurse:['patient.search','record.read','vitals.write','note.write'],
  receptionist:['patient.register','patient.search','visit.manage'],admin:['user.manage','audit.read']};
+// Bootstrap runs under a database lock so several instances starting together cannot create duplicate users.
 async function bootstrap(db,env=process.env){
+ const lk=await db.connect();
+ try{await lk.query('SELECT pg_advisory_lock(7002)');await bootstrapInner(db,env)}
+ finally{await lk.query('SELECT pg_advisory_unlock(7002)').catch(()=>{});lk.release()}}
+async function bootstrapInner(db,env){
  for(const c of CENTERS)await db.query('INSERT INTO medical_centers(slug,name,city,theme_color) VALUES($1,$2,$3,$4) ON CONFLICT(slug) DO NOTHING',c);
  for(const r in PERMS){const{rows:[ro]}=await db.query('INSERT INTO roles(name) VALUES($1) ON CONFLICT(name) DO UPDATE SET name=EXCLUDED.name RETURNING id',[r]);
   for(const p of PERMS[r]){const{rows:[pe]}=await db.query('INSERT INTO permissions(code) VALUES($1) ON CONFLICT(code) DO UPDATE SET code=EXCLUDED.code RETURNING id',[p]);
